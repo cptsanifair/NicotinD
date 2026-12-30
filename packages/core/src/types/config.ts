@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { LdapConfigSchema } from './ldap-config.js';
+import { OidcConfigSchema } from './oidc-config.js';
 
 export const ServiceModeSchema = z.enum(['embedded', 'external']);
 export type ServiceMode = z.infer<typeof ServiceModeSchema>;
@@ -200,6 +201,7 @@ export const NicotinDConfigSchema = z.object({
   }),
 
   ldap: LdapConfigSchema.optional(),
+  oidc: OidcConfigSchema.optional(),
 });
 
 export type NicotinDConfig = z.infer<typeof NicotinDConfigSchema>;

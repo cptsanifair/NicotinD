@@ -21,6 +21,8 @@ One section of [the index](../index.md). Entry shape and caps are unchanged and
 - **LDAP sign-in**: optional search-and-bind (`createLdapDirectory`, `signInWithDirectory`,
   `renewDirectorySession`); `users.auth_source` marks directory accounts, whose role and password
   the directory owns. → [ldap.md](../ldap.md)
+- **OpenID Connect sign-in**: optional code flow with PKCE (`createOidcProvider`, `oidcRoutes`,
+  `adoptExternalAccount`); one account per username, shared with LDAP. → [oidc.md](../oidc.md)
 - **Invitations (link + email invites)**: an admin-minted, hashed, expiring, use-capped link that
   creates an account at a preset role even while signup is closed; `inviteAdminRoutes`,
   `acceptInvite` (CAS spend), `InvitesCardComponent`, `/invite`. An emailed one is mailed

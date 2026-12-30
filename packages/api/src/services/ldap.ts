@@ -40,7 +40,10 @@ export function fillFilter(template: string, values: Record<string, string>): st
   );
 }
 
-export function roleForGroups(groups: string[], config: LdapConfig): Role | null {
+export function roleForGroups(
+  groups: string[],
+  config: Pick<LdapConfig, 'roleGroups' | 'defaultRole'>,
+): Role | null {
   const names = new Set(groups.map((g) => g.toLowerCase()));
   const match = ROLE_PRECEDENCE.find((role) => {
     const group = config.roleGroups[role];

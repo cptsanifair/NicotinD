@@ -1,7 +1,8 @@
 /**
- * The NicotinD account behind a directory user (`users.auth_source = 'ldap'`).
- * The directory owns the password and the role; a local account is never taken
- * over by a directory user of the same name.
+ * The NicotinD account behind an externally proven user (`users.auth_source` is
+ * 'ldap' or 'oidc'): one account per username, whichever way the person signs
+ * in. The directory or provider owns the password and the role; a local account
+ * is never taken over by an external user of the same name.
  */
 import { randomBytes, randomUUID } from 'node:crypto';
 import type { Database } from 'bun:sqlite';
@@ -22,6 +23,7 @@ export type DirectorySignInCode =
   | 'NOT_AUTHORIZED'
   | 'ACCOUNT_DISABLED'
   | 'USERNAME_TAKEN'
+  | 'ACCOUNT_MISMATCH'
   | 'DIRECTORY_UNAVAILABLE';
 
 export type DirectorySignIn =
@@ -32,13 +34,14 @@ interface AccountRow {
   id: string;
   username: string;
   auth_source: string;
+  oidc_subject: string | null;
   status: string;
 }
 
 function findByName(db: Database, username: string): AccountRow[] {
   return db
     .query<AccountRow, [string]>(
-      "SELECT id, username, auth_source, COALESCE(status, 'active') AS status FROM users WHERE username = ? COLLATE NOCASE",
+      "SELECT id, username, auth_source, oidc_subject, COALESCE(status, 'active') AS status FROM users WHERE username = ? COLLATE NOCASE",
     )
     .all(username);
 }
@@ -59,29 +62,50 @@ export async function signInWithDirectory(
     throw err;
   }
   if (!found) return { ok: false, code: 'INVALID_CREDENTIALS' };
+  return adoptExternalAccount(db, found, { source: 'ldap' });
+}
 
+export interface ExternalLink {
+  source: 'ldap' | 'oidc';
+  /** OpenID sign-ins only: binds the account to this provider identity. */
+  subject?: string;
+}
+
+/** Finds or creates the account of a person somebody else has already proven. */
+export async function adoptExternalAccount(
+  db: Database,
+  found: DirectoryUser,
+  { source, subject }: ExternalLink,
+): Promise<DirectorySignIn> {
   // Hashed before the lookup so that lookup and insert stay in one tick.
   const unusableHash = await hashPassword(randomBytes(32).toString('base64url'));
 
   const sameName = findByName(db, found.username);
-  const account = sameName.find((row) => row.auth_source === 'ldap');
+  const account = sameName.find((row) => row.auth_source !== 'local');
   if (!account && sameName.length > 0) return { ok: false, code: 'USERNAME_TAKEN' };
   if (account?.status === 'disabled') return { ok: false, code: 'ACCOUNT_DISABLED' };
+  // A username can be handed to someone else; a provider subject cannot.
+  if (subject && account?.oidc_subject && account.oidc_subject !== subject) {
+    return { ok: false, code: 'ACCOUNT_MISMATCH' };
+  }
   if (!found.role) {
     if (account) bumpSessionVersion(db, account.id);
     return { ok: false, code: 'NOT_AUTHORIZED' };
   }
 
   if (account) {
-    db.run('UPDATE users SET role = ? WHERE id = ?', [found.role, account.id]);
+    db.run(
+      'UPDATE users SET role = ?, auth_source = ?, oidc_subject = COALESCE(?, oidc_subject) WHERE id = ?',
+      [found.role, source, subject ?? null, account.id],
+    );
     return { ok: true, user: { id: account.id, username: account.username, role: found.role } };
   }
 
   const id = randomUUID();
   db.transaction(() => {
     db.run(
-      "INSERT INTO users (id, username, password_hash, role, auth_source) VALUES (?, ?, ?, ?, 'ldap')",
-      [id, found.username, unusableHash, found.role],
+      'INSERT INTO users (id, username, password_hash, role, auth_source, oidc_subject) VALUES (?, ?, ?, ?, ?, ?)',
+      [id, found.username, unusableHash, found.role, source, subject ?? null],
     );
     db.run('INSERT INTO user_settings (user_id) VALUES (?)', [id]);
   })();

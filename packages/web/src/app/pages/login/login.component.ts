@@ -17,6 +17,19 @@ import { renderQrDataUrl } from '../../lib/qr';
 import { TvNavGroupDirective } from '../../directives/tv-nav-group.directive';
 import { TvNavItemDirective } from '../../directives/tv-nav-item.directive';
 
+const RETURN_URL_KEY = 'nicotind_sso_return';
+
+/** `#sso_error=<code>` from `/api/auth/oidc/callback` → what the page says. */
+const SSO_ERROR_KEYS: Record<string, string> = {
+  OIDC_EXPIRED: 'errors.ssoExpired',
+  OIDC_UNAVAILABLE: 'errors.ssoUnavailable',
+  DIRECTORY_UNAVAILABLE: 'errors.ssoUnavailable',
+  NOT_AUTHORIZED: 'errors.ssoNotAuthorized',
+  ACCOUNT_DISABLED: 'errors.accountDisabled',
+  USERNAME_TAKEN: 'errors.ssoAccountConflict',
+  ACCOUNT_MISMATCH: 'errors.ssoAccountConflict',
+};
+
 @Component({
   selector: 'app-login',
   imports: [
@@ -56,6 +69,8 @@ export class LoginComponent implements OnInit, OnDestroy {
    * `null` until the status is known, so neither flashes in first.
    */
   readonly recoveryEnabled = signal<boolean | null>(null);
+  /** OpenID Connect button; null = not offered. */
+  readonly sso = signal<{ label?: string } | null>(null);
   /** Native shell only: login is per-server, so offer the way out to the
    * server-picker — before this link, "log out" trapped you on one server. */
   readonly showServerLink = this.server.native;
@@ -87,11 +102,55 @@ export class LoginComponent implements OnInit, OnDestroy {
       // Never on TV: recovering a password from a couch remote is the phone's job.
       void this.startTvLogin();
     } else {
+      this.initSso();
       this.api.getRecoveryStatus().subscribe({
         next: (res) => this.recoveryEnabled.set(res.enabled),
         error: () => this.recoveryEnabled.set(false),
       });
     }
+  }
+
+  /**
+   * The provider round trip is a full-page redirect that relies on a same-origin
+   * cookie, so the native shells and the TV do not offer it.
+   */
+  private initSso(): void {
+    if (this.server.native) return;
+    this.api.getOidcStatus().subscribe({
+      next: (res) => this.sso.set(res.enabled ? { label: res.label } : null),
+      error: () => this.sso.set(null),
+    });
+    const [key, value] = (this.route.snapshot.fragment ?? '').split('=');
+    if ((key !== 'sso' && key !== 'sso_error') || !value) return;
+    // The ticket is single use; keep it out of the history either way.
+    void this.router.navigate([], {
+      relativeTo: this.route,
+      queryParamsHandling: 'preserve',
+      replaceUrl: true,
+    });
+    if (key === 'sso') this.finishSso(value);
+    else this.error.set(this.i18n.t(SSO_ERROR_KEYS[value] ?? 'errors.ssoFailed'));
+  }
+
+  private finishSso(ticket: string): void {
+    this.loading.set(true);
+    const returnUrl = sanitizeReturnUrl(sessionStorage.getItem(RETURN_URL_KEY));
+    sessionStorage.removeItem(RETURN_URL_KEY);
+    this.api.exchangeOidcTicket(ticket).subscribe({
+      next: (result) => {
+        this.auth.login(result.token, result.user.username, result.user.role);
+        this.loading.set(false);
+        void this.router.navigateByUrl(returnUrl);
+      },
+      error: () => {
+        this.error.set(this.i18n.t('errors.ssoExpired'));
+        this.loading.set(false);
+      },
+    });
+  }
+
+  rememberReturnUrl(): void {
+    sessionStorage.setItem(RETURN_URL_KEY, this.returnUrl);
   }
 
   ngOnDestroy(): void {

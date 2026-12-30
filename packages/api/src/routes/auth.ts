@@ -14,18 +14,20 @@ import type { AuthEnv } from '../middleware/auth.js';
 import { touchLastSeen } from '../services/user-last-seen.js';
 import { mediaKeyFor } from '../services/media-key.js';
 import type { Directory } from '../services/ldap.js';
+import { oidcRoutes, type OidcSignIn } from './oidc.js';
 import {
   renewDirectorySession,
   signInWithDirectory,
   type DirectorySignInCode,
 } from '../services/directory-accounts.js';
 
-const DIRECTORY_ERRORS = {
+export const DIRECTORY_ERRORS = {
   INVALID_CREDENTIALS: ['Invalid credentials', 401],
   SESSION_REVOKED: ['Session ended — sign in again', 401],
   NOT_AUTHORIZED: ['Your account has no access to this server', 403],
   ACCOUNT_DISABLED: ['Account disabled', 403],
   USERNAME_TAKEN: ['A local account already uses this username', 403],
+  ACCOUNT_MISMATCH: ['This account belongs to a different sign-in identity', 403],
   DIRECTORY_UNAVAILABLE: ['The directory server cannot be reached', 503],
 } as const satisfies Record<DirectorySignInCode | 'SESSION_REVOKED', readonly [string, number]>;
 
@@ -92,6 +94,8 @@ export function authRoutes(
   acquisitionEnabled: boolean | (() => boolean) = true,
   // Directory sign-in (docs/ldap.md); null = local accounts only.
   directory: Directory | null = null,
+  // OpenID Connect sign-in (docs/oidc.md); null = off.
+  oidc: OidcSignIn | null = null,
 ) {
   // Getter, not a captured boolean, so `/me` reflects the admin runtime toggle
   // immediately rather than at the next restart (issue #235).
@@ -100,6 +104,8 @@ export function authRoutes(
   const registrationOn =
     typeof registrationEnabled === 'function' ? registrationEnabled : () => registrationEnabled;
   const app = new OpenAPIHono<AuthEnv>();
+
+  app.route('/oidc', oidcRoutes({ jwtSecret, jwtExpiresIn, directory, oidc }));
 
   // Public endpoint: check if registration is open
   app.openapi(
@@ -359,7 +365,10 @@ export function authRoutes(
         .get(user.sub);
 
       let role = asRole(row?.role ?? user.role);
-      if (row && row.auth_source !== 'local') {
+      // Without a directory nobody can be asked whether an OpenID account still
+      // exists, so its session ends at its own expiry instead of sliding.
+      const fixedExpiry = row?.auth_source === 'oidc' && !directory && !!oidc;
+      if (row && row.auth_source !== 'local' && !fixedExpiry) {
         const renewal = await renewDirectorySession(db, directory, {
           id: user.sub,
           username: row.username,
@@ -389,6 +398,12 @@ export function authRoutes(
       // Sliding-session refresh is the coverage for clients that authenticate
       // without running the web presence heartbeat. Throttled, unlike login.
       touchLastSeen(db, user.sub);
+
+      if (fixedExpiry) {
+        const presented =
+          c.req.header('authorization')?.slice('Bearer '.length) ?? c.req.query('token');
+        return c.json({ token: presented! }, 200);
+      }
 
       const token = await signJwt(
         {

@@ -14,6 +14,7 @@ export * from './types/acquire-as.js';
 export * from './types/archive.js';
 export * from './types/config.js';
 export * from './types/ldap-config.js';
+export * from './types/oidc-config.js';
 export * from './types/spotify.js';
 export * from './types/navidrome.js';
 export * from './types/nicotind.js';

@@ -19,6 +19,7 @@ import {
   ServiceManager,
 } from '@nicotind/api';
 import { ldapConfigFrom } from './ldap-env.js';
+import { oidcConfigFrom } from './oidc-env.js';
 
 const log = createLogger('nicotind');
 
@@ -401,6 +402,7 @@ export function loadConfig() {
       ...(process.env.NICOTIND_JWT_SECRET ? { secret: process.env.NICOTIND_JWT_SECRET } : {}),
     },
     ldap: ldapConfigFrom(process.env, (fileConfig as Record<string, unknown>).ldap),
+    oidc: oidcConfigFrom(process.env, (fileConfig as Record<string, unknown>).oidc),
   };
 
   return NicotinDConfigSchema.parse(merged);

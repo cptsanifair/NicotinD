@@ -117,6 +117,7 @@ import { AddonCircuitBreaker } from './services/addons/circuit-breaker.js';
 import { AcquisitionToggle } from './services/acquisition-toggle.js';
 import { RegistrationToggle, readRegistrationEnv } from './services/registration-toggle.js';
 import { createLdapDirectory } from './services/ldap.js';
+import { oidcSignInFrom } from './routes/oidc.js';
 import {
   requireAcquisitionEnabledMiddleware,
   requireAcquisitionMiddleware,
@@ -668,9 +669,10 @@ export function createApp({
     readRegistrationEnv(),
     config.registrationEnabled,
   );
-  // With a directory, people get their accounts from it, not by self-signup.
+  // With a directory or a provider, people get their accounts there, not by self-signup.
   const directory = config.ldap ? createLdapDirectory(config.ldap) : null;
-  const registrationOn = () => !directory && registrationToggle.enabled();
+  const oidc = config.oidc ? oidcSignInFrom(config.oidc, directory) : null;
+  const registrationOn = () => !directory && !oidc && registrationToggle.enabled();
 
   const acquisitionToggle = new AcquisitionToggle(db, config.acquisitionEnabled);
   const acquisitionOn = () => acquisitionToggle.enabled();
@@ -703,7 +705,14 @@ export function createApp({
   app.route(
     '/api/auth',
     withRecovery(
-      authRoutes(config.jwt.secret, config.jwt.expiresIn, registrationOn, acquisitionOn, directory),
+      authRoutes(
+        config.jwt.secret,
+        config.jwt.expiresIn,
+        registrationOn,
+        acquisitionOn,
+        directory,
+        oidc,
+      ),
       recoveryPublicRoutes({ db, mail, recovery, remoteAccess, publicUrl, serverName }),
     ),
   );

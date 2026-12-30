@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { TestBed } from '@angular/core/testing';
-import { provideRouter } from '@angular/router';
+import { ActivatedRoute, provideRouter, Router } from '@angular/router';
 import { signal } from '@angular/core';
 import { of, throwError } from 'rxjs';
 import BASE_CATALOG from '../../../../public/i18n/en.json';
@@ -15,7 +15,14 @@ vi.mock('../../lib/pairing', () => ({
   pollTvLoginClaim: vi.fn(),
 }));
 
-async function mount(over: { recovery?: boolean | 'error'; tv?: boolean } = {}) {
+async function mount(
+  over: {
+    recovery?: boolean | 'error';
+    tv?: boolean;
+    sso?: { label?: string };
+    fragment?: string;
+  } = {},
+) {
   document.documentElement.classList.toggle('tv-build', over.tv === true);
   TestBed.resetTestingModule();
   const api = {
@@ -25,25 +32,34 @@ async function mount(over: { recovery?: boolean | 'error'; tv?: boolean } = {}) 
         ? throwError(() => new Error('down'))
         : of({ enabled: over.recovery ?? false }),
     ),
+    getOidcStatus: vi.fn(() => of({ enabled: !!over.sso, ...over.sso })),
+    exchangeOidcTicket: vi.fn(() =>
+      of({ token: 't', user: { id: '1', username: 'ada', role: 'user' } }),
+    ),
     login: vi.fn(),
     register: vi.fn(),
   };
+  const auth = { login: vi.fn() };
   await TestBed.configureTestingModule({
     imports: [LoginComponent],
     providers: [
       provideRouter([]),
       { provide: AuthApiService, useValue: api },
-      { provide: AuthService, useValue: { login: vi.fn() } },
+      { provide: AuthService, useValue: auth },
       { provide: TvProfileService, useValue: { profiles: signal([]) } },
     ],
   }).compileComponents();
+  const router = TestBed.inject(Router);
+  vi.spyOn(router, 'navigate').mockResolvedValue(true);
+  const navigateByUrl = vi.spyOn(router, 'navigateByUrl').mockResolvedValue(true);
+  TestBed.inject(ActivatedRoute).snapshot.fragment = over.fragment ?? null;
   const fixture = TestBed.createComponent(LoginComponent);
   fixture.detectChanges();
   await fixture.whenStable();
   fixture.detectChanges();
   const el = fixture.nativeElement as HTMLElement;
   const q = (id: string) => el.querySelector(`[data-testid="${id}"]`) as HTMLElement | null;
-  return { fixture, el, q, api, cmp: fixture.componentInstance };
+  return { fixture, el, q, api, auth, navigateByUrl, cmp: fixture.componentInstance };
 }
 
 afterEach(() => document.documentElement.classList.remove('tv-build'));
@@ -79,5 +95,35 @@ describe('LoginComponent — forgot password (docs/email-invitations.md, increme
     expect(q('login-forgot-link')).toBeNull();
     expect(q('login-forgot-ask-admin')).toBeNull();
     expect(api.getRecoveryStatus).not.toHaveBeenCalled();
+  });
+});
+
+describe('LoginComponent — single sign-on (docs/oidc.md)', () => {
+  it('links to the provider under the configured label', async () => {
+    const { q } = await mount({ sso: { label: 'Home account' } });
+    expect(q('login-sso')?.getAttribute('href')).toBe('/api/auth/oidc/start');
+    expect(q('login-sso')?.textContent?.trim()).toBe('Home account');
+  });
+
+  it('offers nothing when the server has no provider', async () => {
+    const { q } = await mount();
+    expect(q('login-sso')).toBeNull();
+  });
+
+  it('turns the ticket the provider round trip ends with into a session', async () => {
+    const { api, auth, navigateByUrl } = await mount({ sso: {}, fragment: 'sso=abc' });
+    expect(api.exchangeOidcTicket).toHaveBeenCalledWith('abc');
+    expect(auth.login).toHaveBeenCalledWith('t', 'ada', 'user');
+    expect(navigateByUrl).toHaveBeenCalledWith('/');
+  });
+
+  it('says why the provider round trip was refused', async () => {
+    const { q } = await mount({ sso: {}, fragment: 'sso_error=NOT_AUTHORIZED' });
+    expect(q('login-error')?.textContent?.trim()).toBe('errors.ssoNotAuthorized');
+  });
+
+  it('offers nothing on TV', async () => {
+    const { q } = await mount({ tv: true, sso: {} });
+    expect(q('login-sso')).toBeNull();
   });
 });

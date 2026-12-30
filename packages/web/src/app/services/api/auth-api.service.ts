@@ -41,6 +41,19 @@ export class AuthApiService {
     return this.http.post<AuthResult>('/api/auth/register', { username, password });
   }
 
+  /** Whether OpenID Connect sign-in is offered (docs/oidc.md). */
+  getOidcStatus() {
+    return this.http.get<{ enabled: boolean; label?: string }>(
+      '/api/auth/oidc/status',
+      publicCall(),
+    );
+  }
+
+  /** Trades the one-time ticket the provider round trip ended with for a session. */
+  exchangeOidcTicket(ticket: string) {
+    return this.http.post<AuthResult>('/api/auth/oidc/exchange', { ticket }, publicCall());
+  }
+
   getRegistrationStatus() {
     return this.http.get<{ enabled: boolean }>('/api/auth/registration-status');
   }

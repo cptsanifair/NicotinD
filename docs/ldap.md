@@ -2,6 +2,7 @@
 
 Optional sign-in against a directory server (OpenLDAP, Synology LDAP Server and alike). Off unless
 `NICOTIND_LDAP_URL` (or an `ldap:` block in the config file) is set. Local accounts keep working.
+Single sign-on in front of the same directory: [oidc.md](oidc.md).
 
 ## How a sign-in works
 

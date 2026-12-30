@@ -240,8 +240,10 @@ function applySchemaSteps(db: Database, fromVersion: number): void {
   // receives a reset link.
   addColumnIfMissing(db, 'users', 'email', 'TEXT');
   addColumnIfMissing(db, 'users', 'email_verified_at', 'INTEGER');
-  // Who proves this account's password: 'local' or 'ldap' (docs/ldap.md).
+  // Who proves this account's password: 'local', 'ldap' or 'oidc' (docs/ldap.md, docs/oidc.md).
   addColumnIfMissing(db, 'users', 'auth_source', "TEXT NOT NULL DEFAULT 'local'");
+  // `issuer|sub` of the OpenID account bound to this user (docs/oidc.md).
+  addColumnIfMissing(db, 'users', 'oidc_subject', 'TEXT');
   db.run(
     'CREATE UNIQUE INDEX IF NOT EXISTS idx_users_email ON users (email) WHERE email IS NOT NULL',
   );
