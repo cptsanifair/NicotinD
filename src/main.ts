@@ -18,6 +18,7 @@ import {
   SERVER_IDLE_TIMEOUT_S,
   ServiceManager,
 } from '@nicotind/api';
+import { ldapConfigFrom } from './ldap-env.js';
 
 const log = createLogger('nicotind');
 
@@ -399,6 +400,7 @@ export function loadConfig() {
       ...((fileConfig as Record<string, unknown>).jwt as Record<string, unknown>),
       ...(process.env.NICOTIND_JWT_SECRET ? { secret: process.env.NICOTIND_JWT_SECRET } : {}),
     },
+    ldap: ldapConfigFrom(process.env, (fileConfig as Record<string, unknown>).ldap),
   };
 
   return NicotinDConfigSchema.parse(merged);

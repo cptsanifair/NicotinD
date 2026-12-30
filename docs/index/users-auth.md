@@ -18,6 +18,9 @@ One section of [the index](../index.md). Entry shape and caps are unchanged and
   `NICOTIND_REGISTRATION` pins by *presence* (`resolveRegistrationEnabled`): set either way, the
   toggle is read-only. `registrationBlocked` exempts the first-user bootstrap.
   → [deployment.md](../deployment.md)
+- **LDAP sign-in**: optional search-and-bind (`createLdapDirectory`, `signInWithDirectory`,
+  `renewDirectorySession`); `users.auth_source` marks directory accounts, whose role and password
+  the directory owns. → [ldap.md](../ldap.md)
 - **Invitations (link + email invites)**: an admin-minted, hashed, expiring, use-capped link that
   creates an account at a preset role even while signup is closed; `inviteAdminRoutes`,
   `acceptInvite` (CAS spend), `InvitesCardComponent`, `/invite`. An emailed one is mailed

@@ -13,6 +13,21 @@ import { authMiddleware, signJwt } from '../middleware/auth.js';
 import type { AuthEnv } from '../middleware/auth.js';
 import { touchLastSeen } from '../services/user-last-seen.js';
 import { mediaKeyFor } from '../services/media-key.js';
+import type { Directory } from '../services/ldap.js';
+import {
+  renewDirectorySession,
+  signInWithDirectory,
+  type DirectorySignInCode,
+} from '../services/directory-accounts.js';
+
+const DIRECTORY_ERRORS = {
+  INVALID_CREDENTIALS: ['Invalid credentials', 401],
+  SESSION_REVOKED: ['Session ended — sign in again', 401],
+  NOT_AUTHORIZED: ['Your account has no access to this server', 403],
+  ACCOUNT_DISABLED: ['Account disabled', 403],
+  USERNAME_TAKEN: ['A local account already uses this username', 403],
+  DIRECTORY_UNAVAILABLE: ['The directory server cannot be reached', 503],
+} as const satisfies Record<DirectorySignInCode | 'SESSION_REVOKED', readonly [string, number]>;
 
 const AuthRequestSchema = z.object({
   username: z.string().min(1).openapi({ example: 'admin' }),
@@ -75,6 +90,8 @@ export function authRoutes(
   // the whole module is off — the web-side half of the shared `acquisitionEnabled`
   // guard. Defaults on so existing callers/tests keep today's behavior.
   acquisitionEnabled: boolean | (() => boolean) = true,
+  // Directory sign-in (docs/ldap.md); null = local accounts only.
+  directory: Directory | null = null,
 ) {
   // Getter, not a captured boolean, so `/me` reflects the admin runtime toggle
   // immediately rather than at the next restart (issue #235).
@@ -226,27 +243,52 @@ export function authRoutes(
           },
           description: 'Forbidden',
         },
+        503: {
+          content: {
+            'application/json': {
+              schema: ErrorSchema,
+            },
+          },
+          description: 'Directory unavailable',
+        },
       },
     }),
     async (c) => {
       const { username, password } = c.req.valid('json');
 
       const db = getDatabase();
-      const user = db
+      const local = db
         .query<
-          { id: string; username: string; password_hash: string; role: string; status: string },
+          {
+            id: string;
+            username: string;
+            password_hash: string;
+            role: string;
+            status: string;
+            auth_source: string;
+          },
           [string]
         >(
-          "SELECT id, username, password_hash, role, COALESCE(status, 'active') as status FROM users WHERE username = ?",
+          "SELECT id, username, password_hash, role, COALESCE(status, 'active') as status, auth_source FROM users WHERE username = ?",
         )
         .get(username);
 
-      if (!user || !(await verifyPassword(password, user.password_hash))) {
-        return c.json({ error: 'Invalid credentials', code: 'INVALID_CREDENTIALS' }, 401);
-      }
-
-      if (user.status === 'disabled') {
-        return c.json({ error: 'Account disabled', code: 'ACCOUNT_DISABLED' }, 403);
+      let user: { id: string; username: string; role: string };
+      if (directory && local?.auth_source !== 'local') {
+        const result = await signInWithDirectory(db, directory, username, password);
+        if (!result.ok) {
+          const [message, status] = DIRECTORY_ERRORS[result.code];
+          return c.json({ error: message, code: result.code }, status);
+        }
+        user = result.user;
+      } else {
+        if (!local || !(await verifyPassword(password, local.password_hash))) {
+          return c.json({ error: 'Invalid credentials', code: 'INVALID_CREDENTIALS' }, 401);
+        }
+        if (local.status === 'disabled') {
+          return c.json({ error: 'Account disabled', code: 'ACCOUNT_DISABLED' }, 403);
+        }
+        user = local;
       }
 
       // A login is a discrete event, so it bypasses the heartbeat throttle.
@@ -287,6 +329,10 @@ export function authRoutes(
           content: { 'application/json': { schema: ErrorSchema } },
           description: 'Forbidden',
         },
+        503: {
+          content: { 'application/json': { schema: ErrorSchema } },
+          description: 'Directory unavailable',
+        },
       },
     }),
     async (c) => {
@@ -307,8 +353,23 @@ export function authRoutes(
       // role in that case rather than dropping them.)
       const db = getDatabase();
       const row = db
-        .query<{ role: string }, [string]>('SELECT role FROM users WHERE id = ?')
+        .query<{ role: string; username: string; auth_source: string }, [string]>(
+          'SELECT role, username, auth_source FROM users WHERE id = ?',
+        )
         .get(user.sub);
+
+      let role = asRole(row?.role ?? user.role);
+      if (row && row.auth_source !== 'local') {
+        const renewal = await renewDirectorySession(db, directory, {
+          id: user.sub,
+          username: row.username,
+        });
+        if (!renewal.ok) {
+          const [message, status] = DIRECTORY_ERRORS[renewal.code];
+          return c.json({ error: message, code: renewal.code }, status);
+        }
+        role = renewal.role;
+      }
 
       // QR-paired sessions carry a deviceId; a deleted paired_devices row is
       // the revocation signal, enforced here (JWTs are otherwise stateless).
@@ -333,7 +394,7 @@ export function authRoutes(
         {
           sub: user.sub,
           username: user.username,
-          role: asRole(row?.role ?? user.role),
+          role,
           ...(user.deviceId ? { deviceId: user.deviceId } : {}),
         },
         jwtSecret,

@@ -14,6 +14,7 @@ import type { Database } from 'bun:sqlite';
 import { asRole, hashPassword, verifyPassword, type Role } from '@nicotind/core';
 import { generateInviteToken, hashInviteToken, MIN_INVITE_PASSWORD_LENGTH } from './invites.js';
 import { bumpSessionVersion } from './session-version.js';
+import { isDirectoryUser } from './directory-accounts.js';
 
 /** One minimum for every password a person chooses themselves. */
 export const MIN_NEW_PASSWORD_LENGTH = MIN_INVITE_PASSWORD_LENGTH;
@@ -48,7 +49,7 @@ export function issueResetToken(
   now: number,
 ): { token: string; expiresAt: number } | null {
   const exists = db.query('SELECT id FROM users WHERE id = ?').get(userId);
-  if (!exists) return null;
+  if (!exists || isDirectoryUser(db, userId)) return null;
   const token = generateInviteToken();
   const expiresAt = now + ttlMs;
   db.transaction(() => {
@@ -148,7 +149,12 @@ export async function completeReset(
 }
 
 export type ChangePasswordResult =
-  { ok: true } | { ok: false; code: 'VALIDATION_ERROR' | 'INVALID_CREDENTIALS'; error: string };
+  | { ok: true }
+  | {
+      ok: false;
+      code: 'VALIDATION_ERROR' | 'INVALID_CREDENTIALS' | 'PASSWORD_MANAGED';
+      error: string;
+    };
 
 /** The signed-in user's own change; proves the old password first. */
 export async function changePassword(
@@ -158,6 +164,13 @@ export async function changePassword(
 ): Promise<ChangePasswordResult> {
   const current = typeof input.currentPassword === 'string' ? input.currentPassword : '';
   const next = typeof input.newPassword === 'string' ? input.newPassword : '';
+  if (isDirectoryUser(db, userId)) {
+    return {
+      ok: false,
+      code: 'PASSWORD_MANAGED',
+      error: 'This password is managed by your directory server',
+    };
+  }
   if (next.length < MIN_NEW_PASSWORD_LENGTH) {
     return {
       ok: false,
@@ -182,7 +195,7 @@ export async function adminSetPassword(
   password: string,
 ): Promise<boolean> {
   const exists = db.query('SELECT id FROM users WHERE id = ?').get(userId);
-  if (!exists) return false;
+  if (!exists || isDirectoryUser(db, userId)) return false;
   await setPassword(db, userId, password);
   return true;
 }

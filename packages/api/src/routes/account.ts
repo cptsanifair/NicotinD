@@ -24,6 +24,7 @@ import { mailLangOf } from '../services/mail/mail-lang.js';
 import { notifyPasswordChanged } from '../services/password-notice.js';
 import { sessionVersionOf } from '../services/session-version.js';
 import { changePassword } from '../services/password-reset.js';
+import type { Directory } from '../services/ldap.js';
 import type { RemoteAccess } from '../services/tailscale.js';
 import { emailTaken, parseOptionalEmail, userEmailOf } from '../services/user-email.js';
 
@@ -37,6 +38,7 @@ export interface AccountRoutesDeps {
   publicUrl?: () => string | null;
   serverName?: () => string;
   now?: () => number;
+  directory?: Directory | null;
 }
 
 export function accountRoutes(deps: AccountRoutesDeps) {
@@ -60,9 +62,15 @@ export function accountRoutes(deps: AccountRoutesDeps) {
   async function currentPasswordOk(userId: string, password: unknown): Promise<boolean> {
     if (typeof password !== 'string' || !password) return false;
     const row = db
-      .query<{ password_hash: string }, [string]>('SELECT password_hash FROM users WHERE id = ?')
+      .query<{ username: string; password_hash: string; auth_source: string }, [string]>(
+        'SELECT username, password_hash, auth_source FROM users WHERE id = ?',
+      )
       .get(userId);
-    return !!row && (await verifyPassword(password, row.password_hash));
+    if (!row) return false;
+    if (row.auth_source === 'local') return verifyPassword(password, row.password_hash);
+    // An unreachable directory proves nothing, so it reads as "not confirmed".
+    const found = await deps.directory?.authenticate(row.username, password).catch(() => null);
+    return !!found;
   }
 
   app.get('/', (c) => c.json(view(c.get('user').sub)));

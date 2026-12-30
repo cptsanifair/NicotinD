@@ -14,6 +14,7 @@ import type { AuthEnv } from '../middleware/auth.js';
 import { signJwt } from '../middleware/auth.js';
 import { recordAudit } from '../services/audit-log.js';
 import { sessionVersionOf } from '../services/session-version.js';
+import { isDirectoryUser } from '../services/directory-accounts.js';
 import { linkBaseCandidates } from '../services/link-base.js';
 import type { MailService } from '../services/mail/mailer.js';
 import { resetEmail } from '../services/mail/templates.js';
@@ -69,6 +70,13 @@ export function passwordResetAdminRoutes(deps: PasswordResetAdminDeps) {
     const userId = body.userId;
     const actor = c.get('user');
     const urls = await linkBaseCandidates(linkSources, c.req.url);
+
+    if (isDirectoryUser(db, userId)) {
+      return c.json(
+        { error: 'This password is managed by the directory server', code: 'PASSWORD_MANAGED' },
+        409,
+      );
+    }
 
     if (body.send === true) {
       const user = db

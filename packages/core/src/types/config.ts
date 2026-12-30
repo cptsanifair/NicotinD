@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { LdapConfigSchema } from './ldap-config.js';
 
 export const ServiceModeSchema = z.enum(['embedded', 'external']);
 export type ServiceMode = z.infer<typeof ServiceModeSchema>;
@@ -197,6 +198,8 @@ export const NicotinDConfigSchema = z.object({
     secret: z.string().min(32, 'JWT secret must be at least 32 characters'),
     expiresIn: z.string().default('30d'),
   }),
+
+  ldap: LdapConfigSchema.optional(),
 });
 
 export type NicotinDConfig = z.infer<typeof NicotinDConfigSchema>;

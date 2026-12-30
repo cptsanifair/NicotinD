@@ -116,6 +116,7 @@ import { AddonJobPoller } from './services/addons/job-poller.js';
 import { AddonCircuitBreaker } from './services/addons/circuit-breaker.js';
 import { AcquisitionToggle } from './services/acquisition-toggle.js';
 import { RegistrationToggle, readRegistrationEnv } from './services/registration-toggle.js';
+import { createLdapDirectory } from './services/ldap.js';
 import {
   requireAcquisitionEnabledMiddleware,
   requireAcquisitionMiddleware,
@@ -667,7 +668,9 @@ export function createApp({
     readRegistrationEnv(),
     config.registrationEnabled,
   );
-  const registrationOn = () => registrationToggle.enabled();
+  // With a directory, people get their accounts from it, not by self-signup.
+  const directory = config.ldap ? createLdapDirectory(config.ldap) : null;
+  const registrationOn = () => !directory && registrationToggle.enabled();
 
   const acquisitionToggle = new AcquisitionToggle(db, config.acquisitionEnabled);
   const acquisitionOn = () => acquisitionToggle.enabled();
@@ -700,7 +703,7 @@ export function createApp({
   app.route(
     '/api/auth',
     withRecovery(
-      authRoutes(config.jwt.secret, config.jwt.expiresIn, registrationOn, acquisitionOn),
+      authRoutes(config.jwt.secret, config.jwt.expiresIn, registrationOn, acquisitionOn, directory),
       recoveryPublicRoutes({ db, mail, recovery, remoteAccess, publicUrl, serverName }),
     ),
   );
@@ -892,6 +895,7 @@ export function createApp({
       mail,
       remoteAccess,
       publicUrl,
+      directory,
     }),
   );
   app.route('/api/recommendations', recommendationRoutes());

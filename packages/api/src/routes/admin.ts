@@ -8,6 +8,7 @@ import type { AuthEnv } from '../middleware/auth.js';
 import { getDatabase } from '../db.js';
 import { listAudit, recordAudit } from '../services/audit-log.js';
 import { adminSetPassword } from '../services/password-reset.js';
+import { isDirectoryUser } from '../services/directory-accounts.js';
 import { notifyPasswordChanged } from '../services/password-notice.js';
 import type { MailService } from '../services/mail/mailer.js';
 import type { AcquisitionToggle } from '../services/acquisition-toggle.js';
@@ -226,6 +227,12 @@ export function adminRoutes(deps: AdminRoutesDeps) {
     }
 
     const db = getDatabase();
+    if (isDirectoryUser(db, id)) {
+      return c.json(
+        { error: 'This role comes from the directory server', code: 'ROLE_MANAGED' },
+        409,
+      );
+    }
     const result = db.run('UPDATE users SET role = ? WHERE id = ?', [role, id]);
     if (result.changes === 0) {
       return c.json({ error: 'User not found' }, 404);
@@ -271,6 +278,12 @@ export function adminRoutes(deps: AdminRoutesDeps) {
     }
 
     const db = getDatabase();
+    if (isDirectoryUser(db, id)) {
+      return c.json(
+        { error: 'This password is managed by the directory server', code: 'PASSWORD_MANAGED' },
+        409,
+      );
+    }
     // A reset means the old password may be in the wrong hands, so this also
     // ends every session that was opened with it (docs/email-invitations.md).
     if (!(await adminSetPassword(db, id, password))) {
